@@ -5,14 +5,14 @@ const router = Router();
 let users = [
   {
     id: 1,
-    username: "Bala",
-    email: "bala@gmail.com",
+    username: "Adhi",
+    email: "adhi@gmail.com",
     phonenumber: "6379293631",
   },
   {
     id: 2,
-    username: "Dharun",
-    email: "dharun@gmail.com",
+    username: "Ezhil",
+    email: "ezhil@gmail.com",
     phonenumber: "1234567890",
   },
 ];
