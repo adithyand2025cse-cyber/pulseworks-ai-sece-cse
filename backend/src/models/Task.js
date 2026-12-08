@@ -16,6 +16,16 @@ const taskSchema =  new mongoose.Schema({
         enum:["To do","In progress","Done"],
         default:"To do"
     },
+    taskVisibility:{
+        type:String,
+        enum:["Private","Public"],
+        default: "Private"
+    },
+    workspaceId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Workspace",
+      required: true,
+    },
     description:{
         type: String,
         required:false
@@ -51,7 +61,7 @@ const taskSchema =  new mongoose.Schema({
         ref: "User",
         required: true
     }
-});
+}, { timestamps: true });
 
 
 const Task = mongoose.model("Task",taskSchema,"tasks");//modelname, Schema, DB collection name

@@ -13,7 +13,7 @@ const taskSchema = z.object({
   owner: z.string().trim().min(1, "Enter a task owner."),
 });
 
-const TaskForm = ({ task, onSubmit, onCancel }) => {
+const TaskForm = ({ task, workspaceName, onSubmit, onCancel }) => {
   const {
     register,
     handleSubmit,
@@ -34,7 +34,10 @@ const TaskForm = ({ task, onSubmit, onCancel }) => {
       className="mx-auto mb-8 w-full max-w-[880px] rounded-2xl border-2 border-[#929db0] bg-white px-12 pt-10 pb-8 max-sm:px-5 max-sm:pt-7 max-sm:pb-[22px]"
       noValidate
     >
-      <h2 className="mb-[30px] text-2xl font-bold text-[#203b5e]">{task ? "Edit Task" : "New Task"}</h2>
+      <h2 className="mb-2 text-2xl font-bold text-[#203b5e]">{task ? "Edit Task" : "New Task"}</h2>
+      <p className="mb-[30px] text-sm text-[#65758b]">
+        Shared with members of {workspaceName}.
+      </p>
 
       <div className="grid grid-cols-2 gap-5 max-sm:grid-cols-1">
         <label className="col-span-full flex min-w-0 flex-col gap-1.5 text-sm text-[#303030]">

@@ -1,4 +1,5 @@
 import jwt from "jsonwebtoken"
+import jwtSecret from "../config/jwt.js"
 const requireAuth = (req,res,next)=>{
     const header = req.headers.authorization;
     if(!header || !header.startsWith("Bearer")){
@@ -6,7 +7,8 @@ const requireAuth = (req,res,next)=>{
     }
     const token = header.split(" ")[1];
     try{
-        req.user = jwt.verify(token,process.env.JWT_SECRET);
+        req.user = jwt.verify(token,jwtSecret);
+        console.log(req.user)
         next();
     }
     catch(err){

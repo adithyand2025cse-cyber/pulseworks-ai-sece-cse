@@ -12,6 +12,13 @@ const TaskDetails = () => {
   const { taskId } = useParams();
   const [isUploading, setIsUploading] = useState(false);
   const [uploadError, setUploadError] = useState("");
+  const [customPrompt, setCustomPrompt] = useState("");
+  const [summaryRequest, setSummaryRequest] = useState({
+    taskId: null,
+    isLoading: false,
+    result: "",
+    error: "",
+  });
   const [request, setRequest] = useState({
     taskId: null,
     task: null,
@@ -72,10 +79,43 @@ const TaskDetails = () => {
     }
   };
 
+  const handleSummarizeTask = async (event) => {
+    event.preventDefault();
+    setSummaryRequest({
+      taskId,
+      isLoading: true,
+      result: "",
+      error: "",
+    });
+
+    try {
+      const { data } = await api.post(`/api/ai/analyse/${taskId}`, {
+        prompt: customPrompt,
+      });
+      setSummaryRequest({
+        taskId,
+        isLoading: false,
+        result: data.result,
+        error: "",
+      });
+    } catch (requestError) {
+      setSummaryRequest({
+        taskId,
+        isLoading: false,
+        result: "",
+        error:
+          requestError.response?.data?.message ??
+          "Unable to summarize this task.",
+      });
+    }
+  };
+
   const isCurrentTask = request.taskId === taskId;
   const task = isCurrentTask ? request.task : null;
   const error = isCurrentTask ? request.error : "";
   const loading = !isCurrentTask;
+  const isCurrentSummary = summaryRequest.taskId === taskId;
+  const summary = isCurrentSummary ? summaryRequest : null;
 
   return (
     <main className="mx-auto max-w-4xl px-8 py-8 max-sm:px-4">
@@ -170,6 +210,59 @@ const TaskDetails = () => {
               </dd>
             </div>
           </dl>
+
+          <section
+            aria-labelledby="task-summary-heading"
+            className="mt-8 border-t border-[#d6dce5] pt-5"
+          >
+            <h2
+              id="task-summary-heading"
+              className="mb-3 text-lg font-semibold text-[#203b5e]"
+            >
+              Task summary
+            </h2>
+            <form onSubmit={handleSummarizeTask}>
+              <label
+                htmlFor="summary-prompt"
+                className="mb-2 block text-sm font-semibold text-[#203b5e]"
+              >
+                Custom prompt
+              </label>
+              <textarea
+                id="summary-prompt"
+                value={customPrompt}
+                onChange={(event) => setCustomPrompt(event.target.value)}
+                placeholder="Leave blank to use the default prompt."
+                rows={3}
+                className="w-full rounded-lg border border-[#cbd4e1] px-3 py-2 text-sm text-[#46566d] placeholder:text-[#8290a3] focus:border-[#315477] focus:outline-none focus:ring-2 focus:ring-[#315477]/20"
+              />
+              <button
+                type="submit"
+                disabled={summary?.isLoading}
+                className="mt-3 rounded-lg bg-[#203b5e] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#182f4d] disabled:cursor-not-allowed disabled:opacity-65"
+              >
+                {summary?.isLoading ? "Summarizing..." : "Summarize Task"}
+              </button>
+            </form>
+            {summary?.error && (
+              <p className="mt-4 text-sm text-red-700" role="alert">
+                {summary.error}
+              </p>
+            )}
+            {summary?.result && (
+              <div
+                aria-live="polite"
+                className="mt-5 rounded-lg border border-[#cbd8e8] bg-[#f4f7fb] p-4"
+              >
+                <h3 className="mb-2 text-sm font-semibold text-[#203b5e]">
+                  Summary
+                </h3>
+                <p className="whitespace-pre-wrap text-sm leading-6 text-[#46566d]">
+                  {summary.result}
+                </p>
+              </div>
+            )}
+          </section>
 
           <form
             onSubmit={handleAttachmentUpload}

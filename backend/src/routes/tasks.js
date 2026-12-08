@@ -3,6 +3,7 @@ import mongoose from "mongoose"
 import multer from "multer"
 import {v2 as cloudinary} from "cloudinary"
 import Task from "../models/Task.js"
+import Map from "../models/wsUserMap.js"
 const router=Router()
 
 const allowedImageTypes = new Set([
@@ -64,47 +65,85 @@ const removeUploadedFiles = async (uploadedFiles)=>{
         }
     })
 }
-// let tasks=[
-//     {
-//     id:1,
-//     title:"Study js",
-//     description:"",
-//     status:"todo",
-//     owner:"Alex"
-//     },{
-//         id:2,
-//         title:"Create Frontend Modules",
-//         description:"",
-//         status:"todo",   
-//         owner:"Alex"
-//     }
-// ]
+router.get("/", async (req, res) => {
+    try {
+        const memberships = await Map.find({ userId: req.user.userId }).select("workspaceId").lean();
+        const workspaceIds = memberships.map(({ workspaceId }) => workspaceId);
+        const requestedWorkspaceId = req.query.workspaceId;
 
-// let nextId=3
-router.get('/',(req,res)=>{
-    Task.find({userId:req.user.userId}).then((result)=>{
-        console.log('res =>',res)
-        res.json(result)
-    }).catch((err)=>{
-        console.log('err =>',err)
-        res.status(400).json(err)
-    })
+        if (requestedWorkspaceId) {
+            if (!mongoose.isValidObjectId(requestedWorkspaceId)) {
+                return res.status(400).json({ message: "Invalid workspace ID." });
+            }
+            if (!workspaceIds.some((id) => id.toString() === requestedWorkspaceId)) {
+                return res.status(403).json({ message: "You are not a member of this workspace." });
+            }
+            const tasks = await Task.find({ workspaceId: requestedWorkspaceId }).sort({ createdAt: -1 });
+            return res.json(tasks);
+        }
+
+        const tasks = await Task.find({ workspaceId: { $in: workspaceIds } }).sort({ createdAt: -1 });
+        return res.json(tasks);
+    } catch (error) {
+        console.error("Could not load workspace tasks:", error.message);
+        return res.status(500).json({ message: "Unable to load tasks." });
+    }
 });
 
-router.get('/:id',(req,res)=>{
-    if(!mongoose.isValidObjectId(req.params.id)){
+router.get("/:id", async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
         return res.status(400).json({message:"Invalid task ID."})
     }
 
-    Task.findOne({_id:req.params.id,userId:req.user.userId}).then((result)=>{
-        if(!result){
+    try {
+        const task = await Task.findById(req.params.id);
+        if (!task) {
             return res.status(404).json({message:"Task not found."})
         }
-        res.json(result)
-    }).catch((error)=>{
-        console.error("Could not load task details:",error.message)
-        res.status(500).json({message:"Unable to load task details."})
-    })
+        if (!await Map.exists({ workspaceId: task.workspaceId, userId: req.user.userId })) {
+            return res.status(403).json({ message: "You are not a member of this task's workspace." });
+        }
+        return res.json(task);
+    } catch (error) {
+        console.error("Could not load task details:", error.message);
+        return res.status(500).json({message:"Unable to load task details."})
+    }
+});
+
+router.post("/", async (req, res) => {
+    const { title, description = "", status = "To do", owner, workspaceId } = req.body ?? {};
+    if (typeof title !== "string" || title.trim().length < 3 || title.trim().length > 120) {
+        return res.status(400).json({ message: "Task title must be between 3 and 120 characters." });
+    }
+    if (typeof owner !== "string" || !owner.trim()) {
+        return res.status(400).json({ message: "Task owner is required." });
+    }
+    if (!mongoose.isValidObjectId(workspaceId)) {
+        return res.status(400).json({ message: "Select a valid workspace for this task." });
+    }
+    if (!["To do", "In progress", "Done"].includes(status)) {
+        return res.status(400).json({ message: "Select a valid task status." });
+    }
+
+    try {
+        if (!await Map.exists({ workspaceId, userId: req.user.userId })) {
+            return res.status(403).json({ message: "You are not a member of this workspace." });
+        }
+        const task = await Task.create({
+            title: title.trim(),
+            description: typeof description === "string" ? description : "",
+            status,
+            owner: owner.trim(),
+            workspaceId,
+            userId: req.user.userId,
+            taskVisibility: "Public",
+        });
+        req.app.get("io")?.to(`workspace:${workspaceId}`).emit("task:created", task);
+        return res.status(201).json(task);
+    } catch (error) {
+        console.error("Could not create workspace task:", error.message);
+        return res.status(500).json({ message: "Unable to create task." });
+    }
 });
 
 router.post("/:id/attachments",parseAttachments,async(req,res)=>{
@@ -117,13 +156,16 @@ router.post("/:id/attachments",parseAttachments,async(req,res)=>{
 
     let task
     try{
-        task=await Task.findOne({_id:req.params.id,userId:req.user.userId})
+        task=await Task.findById(req.params.id)
     }catch(error){
         console.error("Could not find task for attachment upload:",error.message)
         return res.status(500).json({message:"Unable to find the task."})
     }
     if(!task){
         return res.status(404).json({message:"Task not found."})
+    }
+    if(!await Map.exists({workspaceId:task.workspaceId,userId:req.user.userId})){
+        return res.status(403).json({message:"You are not a member of this task's workspace."})
     }
 
     const requiredCloudinaryVariables=[
@@ -174,56 +216,70 @@ router.post("/:id/attachments",parseAttachments,async(req,res)=>{
         return res.status(500).json({message:"Unable to save attachments to the task."})
     }
 
+    req.app.get("io")?.to(`workspace:${task.workspaceId}`).emit("task:updated", task);
     return res.status(201).json({task})
-})
-
-router.post("/",(req,res)=>{
-    const {title, description='',status='To do',owner} = req.body;
-    Task.insertOne({
-        title:title,
-        description:description,
-        status:status,
-        owner:owner,
-        userId:req.user.userId
-    })
-    .then((result)=>{
-        res.status(201).json(result)
-    }).catch((err)=>{
-        res.status(400).json({message: err.message})
-    })
-})
-
-router.delete('/:id',(req,res)=>{
-    Task.findByIdAndDelete(req.params.id).then((result)=>{
-        if(!result)
-        {
-            res.status(404).json({message:"Task not found"})
-        }
-        res.json({message:"Deleted successfully",tasks:result})
-    }).catch((err)=>{
-        res.status(400).json({error: err})
-    })
 });
 
-router.put("/:id", (req, res) => {
-  Task.findByIdAndUpdate(
-    req.params.id,
-    {$set: req.body},
-    { returnDocument: "after",runValidators:true }
-  )
-    .then((result) => {
-      if (!result) {
-        return res.status(404).json({ message: "Task not found" });
-      }
+router.delete("/:id", async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).json({ message: "Invalid task ID." });
+    }
+    try {
+        const task = await Task.findById(req.params.id);
+        if (!task) {
+            return res.status(404).json({ message: "Task not found." });
+        }
+        if (!await Map.exists({ workspaceId: task.workspaceId, userId: req.user.userId })) {
+            return res.status(403).json({ message: "You are not a member of this task's workspace." });
+        }
+        await task.deleteOne();
+        req.app.get("io")?.to(`workspace:${task.workspaceId}`).emit("task:deleted", { _id: task._id });
+        return res.json({ message: "Task deleted successfully." });
+    } catch (error) {
+        console.error("Could not delete task:", error.message);
+        return res.status(500).json({ message: "Unable to delete task." });
+    }
+});
 
-      res.json({
-        message: "Task updated successfully",
-        task: result
-      });
-    })
-    .catch((err) => {
-      res.status(400).json({ error: err.message });
-    });
+router.put("/:id", async (req, res) => {
+    if (!mongoose.isValidObjectId(req.params.id)) {
+        return res.status(400).json({ message: "Invalid task ID." });
+    }
+    const updates = {};
+    for (const field of ["title", "description", "status", "owner"]) {
+        if (Object.prototype.hasOwnProperty.call(req.body ?? {}, field)) {
+            updates[field] = req.body[field];
+        }
+    }
+    if (updates.title !== undefined && (typeof updates.title !== "string" || updates.title.trim().length < 3 || updates.title.trim().length > 120)) {
+        return res.status(400).json({ message: "Task title must be between 3 and 120 characters." });
+    }
+    if (updates.status !== undefined && !["To do", "In progress", "Done"].includes(updates.status)) {
+        return res.status(400).json({ message: "Select a valid task status." });
+    }
+    if (updates.owner !== undefined && (typeof updates.owner !== "string" || !updates.owner.trim())) {
+        return res.status(400).json({ message: "Task owner is required." });
+    }
+    if (updates.description !== undefined && typeof updates.description !== "string") {
+        return res.status(400).json({ message: "Task description must be text." });
+    }
+
+    try {
+        const task = await Task.findById(req.params.id);
+        if (!task) {
+            return res.status(404).json({ message: "Task not found." });
+        }
+        if (!await Map.exists({ workspaceId: task.workspaceId, userId: req.user.userId })) {
+            return res.status(403).json({ message: "You are not a member of this task's workspace." });
+        }
+        Object.assign(task, updates);
+        const updatedTask = await task.save();
+        req.app.get("io")?.to(`workspace:${task.workspaceId}`).emit("task:updated", updatedTask);
+        return res.json({ message: "Task updated successfully.", task: updatedTask });
+    } catch (error) {
+        console.error("Could not update task:", error.message);
+        return res.status(500).json({ message: "Unable to update task." });
+    }
 });
 
 
